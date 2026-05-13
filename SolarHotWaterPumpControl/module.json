@@ -1,0 +1,15 @@
+{
+    "id": "{6C88C38B-C8A5-4F8E-9F63-FDE1254FF942}",
+    "name": "SolarHotWaterPumpControl",
+    "type": 3,
+    "vendor": "Custom",
+    "aliases": [
+        "Solar Hot Water Pump Control",
+        "Solar Thermal Pump Control"
+    ],
+    "url": "",
+    "parentRequirements": [],
+    "childRequirements": [],
+    "implemented": [],
+    "prefix": "SHWPC"
+}

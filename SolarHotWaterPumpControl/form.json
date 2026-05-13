@@ -1,0 +1,241 @@
+{
+    "elements": [
+        {
+            "type": "Label",
+            "label": "Solar thermal pump controller with active probe cycles for delayed collector temperature sensing."
+        },
+        {
+            "type": "CheckBox",
+            "name": "Enabled",
+            "caption": "Enable automatic solar hot water pump control"
+        },
+        {
+            "type": "CheckBox",
+            "name": "Debug",
+            "caption": "Enable debug logging"
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Input and output variables",
+            "items": [
+                {
+                    "type": "SelectVariable",
+                    "name": "SolarTemperatureVariableID",
+                    "caption": "Solar circuit temperature variable",
+                    "validVariableTypes": [
+                        1,
+                        2
+                    ]
+                },
+                {
+                    "type": "SelectVariable",
+                    "name": "TankTemperatureVariableID",
+                    "caption": "Hot water tank temperature variable",
+                    "validVariableTypes": [
+                        1,
+                        2
+                    ]
+                },
+                {
+                    "type": "SelectVariable",
+                    "name": "PumpSwitchVariableID",
+                    "caption": "Pump KNX switch variable",
+                    "validVariableTypes": [
+                        0
+                    ]
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "PumpOnValue",
+                    "caption": "Pump is ON when RequestAction value is TRUE"
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Temperature control",
+            "items": [
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "NumberSpinner",
+                            "name": "DeltaTOn",
+                            "caption": "Start heating if solar is hotter by at least",
+                            "digits": 1,
+                            "minimum": 0.1,
+                            "maximum": 50.0,
+                            "width": "45%"
+                        },
+                        {
+                            "type": "NumberSpinner",
+                            "name": "DeltaTOff",
+                            "caption": "Stop heating if difference falls to",
+                            "digits": 1,
+                            "minimum": 0.0,
+                            "maximum": 50.0,
+                            "width": "45%"
+                        }
+                    ]
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "NumberSpinner",
+                            "name": "TankMaxStop",
+                            "caption": "Tank maximum temperature - stop pump",
+                            "digits": 1,
+                            "minimum": 20.0,
+                            "maximum": 95.0,
+                            "width": "45%"
+                        },
+                        {
+                            "type": "NumberSpinner",
+                            "name": "TankMaxResume",
+                            "caption": "Resume after tank cools below",
+                            "digits": 1,
+                            "minimum": 20.0,
+                            "maximum": 95.0,
+                            "width": "45%"
+                        }
+                    ]
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "TankEmergencyMax",
+                    "caption": "Emergency tank temperature - force fault/off",
+                    "digits": 1,
+                    "minimum": 20.0,
+                    "maximum": 100.0
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Probe cycle for collector temperature",
+            "items": [
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "NumberSpinner",
+                            "name": "ProbeIntervalMinutes",
+                            "caption": "Probe interval",
+                            "minimum": 1,
+                            "maximum": 180,
+                            "width": "45%"
+                        },
+                        {
+                            "type": "NumberSpinner",
+                            "name": "ProbeRunSeconds",
+                            "caption": "Probe pump runtime",
+                            "minimum": 5,
+                            "maximum": 600,
+                            "width": "45%"
+                        }
+                    ]
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "ProbeEvaluationWindowSeconds",
+                    "caption": "Evaluate highest solar temperature from final seconds of probe",
+                    "minimum": 1,
+                    "maximum": 300
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Timing and anti-cycling",
+            "items": [
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "NumberSpinner",
+                            "name": "MinHeatingRunSeconds",
+                            "caption": "Minimum heating run time",
+                            "minimum": 0,
+                            "maximum": 3600,
+                            "width": "45%"
+                        },
+                        {
+                            "type": "NumberSpinner",
+                            "name": "MinOffSeconds",
+                            "caption": "Minimum pump off time",
+                            "minimum": 0,
+                            "maximum": 3600,
+                            "width": "45%"
+                        }
+                    ]
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "ControlLoopSeconds",
+                    "caption": "Controller evaluation interval",
+                    "minimum": 1,
+                    "maximum": 60
+                }
+            ]
+        }
+    ],
+    "actions": [
+        {
+            "type": "Label",
+            "label": "Test actions use the last accepted configuration."
+        },
+        {
+            "type": "Button",
+            "caption": "Run probe cycle now",
+            "onClick": "SHWPC_RunProbeNow($id);"
+        },
+        {
+            "type": "Button",
+            "caption": "Reset controller state and switch pump off",
+            "onClick": "SHWPC_ResetController($id);"
+        },
+        {
+            "type": "Button",
+            "caption": "Execute one controller tick now",
+            "onClick": "SHWPC_Tick($id);"
+        }
+    ],
+    "status": [
+        {
+            "code": 102,
+            "icon": "active",
+            "caption": "Controller active"
+        },
+        {
+            "code": 104,
+            "icon": "inactive",
+            "caption": "Controller disabled"
+        },
+        {
+            "code": 201,
+            "icon": "error",
+            "caption": "Configuration incomplete: select all required variables"
+        },
+        {
+            "code": 202,
+            "icon": "error",
+            "caption": "Configuration invalid: variable types do not match"
+        },
+        {
+            "code": 203,
+            "icon": "error",
+            "caption": "Pump variable has no usable action for RequestAction"
+        },
+        {
+            "code": 204,
+            "icon": "error",
+            "caption": "Runtime fault: pump forced off"
+        },
+        {
+            "code": 205,
+            "icon": "error",
+            "caption": "Configuration invalid: control parameters are inconsistent"
+        }
+    ]
+}
