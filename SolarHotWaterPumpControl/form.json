@@ -65,7 +65,7 @@
                             "digits": 1,
                             "minimum": 0.1,
                             "maximum": 50.0,
-                            "width": "45%"
+                            "width": "90%"
                         },
                         {
                             "type": "NumberSpinner",
@@ -74,7 +74,7 @@
                             "digits": 1,
                             "minimum": 0.0,
                             "maximum": 50.0,
-                            "width": "45%"
+                            "width": "90%"
                         }
                     ]
                 },
@@ -88,7 +88,7 @@
                             "digits": 1,
                             "minimum": 20.0,
                             "maximum": 95.0,
-                            "width": "45%"
+                            "width": "90%"
                         },
                         {
                             "type": "NumberSpinner",
@@ -97,7 +97,7 @@
                             "digits": 1,
                             "minimum": 20.0,
                             "maximum": 95.0,
-                            "width": "45%"
+                            "width": "90%"
                         }
                     ]
                 },
