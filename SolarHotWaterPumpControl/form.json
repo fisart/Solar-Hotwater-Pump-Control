@@ -65,7 +65,7 @@
                             "digits": 1,
                             "minimum": 0.1,
                             "maximum": 50.0,
-                            "width": "90%"
+                            "width": "100%"
                         },
                         {
                             "type": "NumberSpinner",
@@ -74,7 +74,7 @@
                             "digits": 1,
                             "minimum": 0.0,
                             "maximum": 50.0,
-                            "width": "90%"
+                            "width": "100%"
                         }
                     ]
                 },
@@ -88,7 +88,7 @@
                             "digits": 1,
                             "minimum": 20.0,
                             "maximum": 95.0,
-                            "width": "90%"
+                            "width": "100%"
                         },
                         {
                             "type": "NumberSpinner",
@@ -97,7 +97,7 @@
                             "digits": 1,
                             "minimum": 20.0,
                             "maximum": 95.0,
-                            "width": "90%"
+                            "width": "100%"
                         }
                     ]
                 },
@@ -124,7 +124,7 @@
                             "caption": "Probe interval",
                             "minimum": 1,
                             "maximum": 180,
-                            "width": "45%"
+                            "width": "100%"
                         },
                         {
                             "type": "NumberSpinner",
@@ -132,7 +132,7 @@
                             "caption": "Probe pump runtime",
                             "minimum": 5,
                             "maximum": 600,
-                            "width": "45%"
+                            "width": "100%"
                         }
                     ]
                 },
@@ -158,7 +158,7 @@
                             "caption": "Minimum heating run time",
                             "minimum": 0,
                             "maximum": 3600,
-                            "width": "90%"
+                            "width": "100%"
                         },
                         {
                             "type": "NumberSpinner",
@@ -166,7 +166,7 @@
                             "caption": "Minimum pump off time",
                             "minimum": 0,
                             "maximum": 3600,
-                            "width": "90%"
+                            "width": "100%"
                         }
                     ]
                 },
