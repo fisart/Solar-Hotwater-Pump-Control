@@ -158,7 +158,7 @@
                             "caption": "Minimum heating run time",
                             "minimum": 0,
                             "maximum": 3600,
-                            "width": "45%"
+                            "width": "90%"
                         },
                         {
                             "type": "NumberSpinner",
@@ -166,7 +166,7 @@
                             "caption": "Minimum pump off time",
                             "minimum": 0,
                             "maximum": 3600,
-                            "width": "45%"
+                            "width": "90%"
                         }
                     ]
                 },
