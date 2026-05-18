@@ -32,6 +32,21 @@ class SolarHotWaterPumpControl extends IPSModule
         $this->RegisterPropertyInteger('PumpSwitchVariableID', 0);
         $this->RegisterPropertyBoolean('PumpOnValue', true);
 
+        // Optional weather-station probe gating
+        $this->RegisterPropertyBoolean('UseSolarRadiationGate', false);
+        $this->RegisterPropertyInteger('SolarRadiationVariableID', 0);
+        $this->RegisterPropertyFloat('MinimumRadiationForProbe', 120.0);
+        $this->RegisterPropertyFloat('MediumRadiationThreshold', 250.0);
+        $this->RegisterPropertyFloat('HighRadiationThreshold', 500.0);
+        $this->RegisterPropertyInteger('RadiationBlockedRecheckMinutes', 10);
+        $this->RegisterPropertyInteger('LowRadiationProbeIntervalMinutes', 30);
+        $this->RegisterPropertyInteger('MediumRadiationProbeIntervalMinutes', 15);
+        $this->RegisterPropertyInteger('HighRadiationProbeIntervalMinutes', 5);
+
+        $this->RegisterPropertyBoolean('UseIlluminanceGate', false);
+        $this->RegisterPropertyInteger('IlluminanceVariableID', 0);
+        $this->RegisterPropertyFloat('MinimumIlluminanceForProbe', 10000.0);
+
         // Differential control
         $this->RegisterPropertyFloat('DeltaTOn', 8.0);
         $this->RegisterPropertyFloat('DeltaTOff', 4.0);
@@ -70,6 +85,15 @@ class SolarHotWaterPumpControl extends IPSModule
         $this->RegisterVariableFloat('TemperatureDifference', $this->Translate('Temperature Difference'), '', 50);
         $this->DisableAction('TemperatureDifference');
 
+        $this->RegisterVariableString('ProbeGateStatus', $this->Translate('Probe Gate Status'), '', 60);
+        $this->DisableAction('ProbeGateStatus');
+
+        $this->RegisterVariableFloat('LastSolarRadiation', $this->Translate('Last Solar Radiation'), '', 70);
+        $this->DisableAction('LastSolarRadiation');
+
+        $this->RegisterVariableFloat('LastIlluminance', $this->Translate('Last Illuminance'), '', 80);
+        $this->DisableAction('LastIlluminance');
+
         $this->RegisterTimer('ControlLoop', 0, 'SHWPC_Tick($_IPS[\'TARGET\']);');
     }
 
@@ -92,6 +116,7 @@ class SolarHotWaterPumpControl extends IPSModule
             $this->WriteRuntimeData($runtime);
             $this->SetControllerStateVariable('DISABLED');
             $this->SetLastDecisionVariable((string) $runtime['lastDecision']);
+            $this->SetProbeGateStatusVariable('Controller disabled.');
             $this->SetStatus(self::STATUS_DISABLED);
             $this->DebugLog('ApplyChanges completed: controller disabled.');
             return;
@@ -103,6 +128,7 @@ class SolarHotWaterPumpControl extends IPSModule
             $this->ForcePumpOffIfPossible('Configuration invalid; pump forced off where possible');
             $this->SetStatus($validationStatus);
             $this->SetLastDecisionVariable('Configuration invalid; control loop stopped.');
+            $this->SetProbeGateStatusVariable('Configuration invalid.');
             $this->DebugLog('ApplyChanges stopped controller due to invalid configuration. Status=' . $validationStatus);
             return;
         }
@@ -129,6 +155,7 @@ class SolarHotWaterPumpControl extends IPSModule
             $this->SetStatus($validationStatus);
             $this->ForcePumpOffIfPossible('Tick detected invalid configuration');
             $this->SetLastDecisionVariable('Tick aborted because configuration is invalid.');
+            $this->SetProbeGateStatusVariable('Configuration invalid.');
             $this->DebugLog('Tick aborted. Invalid configuration status=' . $validationStatus);
             return;
         }
@@ -136,8 +163,8 @@ class SolarHotWaterPumpControl extends IPSModule
         $now = time();
         $runtime = $this->GetRuntimeData();
 
-        $solar = $this->ReadTemperatureVariable($this->ReadPropertyInteger('SolarTemperatureVariableID'));
-        $tank = $this->ReadTemperatureVariable($this->ReadPropertyInteger('TankTemperatureVariableID'));
+        $solar = $this->ReadNumericVariable($this->ReadPropertyInteger('SolarTemperatureVariableID'));
+        $tank = $this->ReadNumericVariable($this->ReadPropertyInteger('TankTemperatureVariableID'));
 
         if ($solar === null || $tank === null) {
             $this->EnterFault($runtime, 'Temperature sensor value unavailable or non-numeric.');
@@ -224,11 +251,13 @@ class SolarHotWaterPumpControl extends IPSModule
         $runtime['state'] = self::STATE_IDLE;
         $runtime['nextProbeAt'] = 0;
         $runtime['probeSamples'] = [];
-        $runtime['lastDecision'] = 'Manual probe requested.';
+        $runtime['manualProbeRequested'] = true;
+        $runtime['lastDecision'] = 'Manual probe requested; weather gate will be bypassed once.';
         $this->WriteRuntimeData($runtime);
         $this->SetControllerStateVariable(self::STATE_IDLE);
         $this->SetLastDecisionVariable((string) $runtime['lastDecision']);
-        $this->DebugLog('Manual probe requested; next Tick will start the probe immediately.');
+        $this->SetProbeGateStatusVariable('Manual probe pending: weather gate bypassed once.');
+        $this->DebugLog('Manual probe requested; next Tick will start the probe immediately and bypass weather gating.');
 
         $this->Tick();
     }
@@ -249,6 +278,7 @@ class SolarHotWaterPumpControl extends IPSModule
         $this->SetControllerStateVariable(self::STATE_IDLE);
         $this->SetLastDecisionVariable((string) $runtime['lastDecision']);
         $this->SetPumpRequestedVariable(false);
+        $this->SetProbeGateStatusVariable('Controller reset.');
         $this->SetStatus($this->ReadPropertyBoolean('Enabled') ? self::STATUS_ACTIVE : self::STATUS_DISABLED);
         $this->DebugLog('Controller reset manually. Next probe at timestamp ' . $runtime['nextProbeAt'] . '.');
     }
@@ -261,23 +291,50 @@ class SolarHotWaterPumpControl extends IPSModule
         $nextProbeAt = (int) ($runtime['nextProbeAt'] ?? 0);
         $lastPumpOffAt = (int) ($runtime['lastPumpOffAt'] ?? 0);
         $minimumOffSeconds = max(0, $this->ReadPropertyInteger('MinOffSeconds'));
+        $manualProbeRequested = (bool) ($runtime['manualProbeRequested'] ?? false);
 
         if ($now < $nextProbeAt) {
             return;
         }
 
-        if ($lastPumpOffAt > 0 && ($now - $lastPumpOffAt) < $minimumOffSeconds) {
+        if ($lastPumpOffAt > 0 && ($now - $lastPumpOffAt) < $minimumOffSeconds && !$manualProbeRequested) {
             $runtime['nextProbeAt'] = $lastPumpOffAt + $minimumOffSeconds;
             $this->WriteRuntimeData($runtime);
             $this->DebugLog('Idle: probe delayed by minimum off-time until timestamp ' . $runtime['nextProbeAt'] . '.');
             return;
         }
 
+        if (!$manualProbeRequested) {
+            $probeGate = $this->EvaluateProbeGate();
+            $this->ApplyProbeGateMeasurementVariables($probeGate);
+            $this->SetProbeGateStatusVariable((string) $probeGate['status']);
+
+            if (!(bool) $probeGate['allowProbe']) {
+                $recheckSeconds = max(60, $this->ReadPropertyInteger('RadiationBlockedRecheckMinutes') * 60);
+                $runtime['nextProbeAt'] = $now + $recheckSeconds;
+                $runtime['lastDecision'] = sprintf(
+                    'Probe skipped: %s Next weather-gate check in %d minute(s).',
+                    (string) $probeGate['status'],
+                    (int) ceil($recheckSeconds / 60)
+                );
+                $this->WriteRuntimeData($runtime);
+                $this->SetLastDecisionVariable((string) $runtime['lastDecision']);
+                $this->DebugLog($runtime['lastDecision']);
+                return;
+            }
+        } else {
+            $this->SetProbeGateStatusVariable('Manual probe: weather gate bypassed once.');
+            $this->DebugLog('Idle: manual probe bypasses weather gate.');
+        }
+
         $runtime['state'] = self::STATE_PROBE;
         $runtime['stateSince'] = $now;
         $runtime['probeStartedAt'] = $now;
         $runtime['probeSamples'] = [];
-        $runtime['lastDecision'] = 'Probe cycle started to refresh solar circuit temperature.';
+        $runtime['manualProbeRequested'] = false;
+        $runtime['lastDecision'] = $manualProbeRequested
+            ? 'Manual probe cycle started; weather gate bypassed.'
+            : 'Probe cycle started after weather gate allowed the attempt.';
         $runtime['pumpRequested'] = true;
         $runtime['lastPumpChangeAt'] = $now;
 
@@ -286,7 +343,7 @@ class SolarHotWaterPumpControl extends IPSModule
         $this->SetControllerStateVariable(self::STATE_PROBE);
         $this->SetLastDecisionVariable((string) $runtime['lastDecision']);
         $this->SetPumpRequestedVariable(true);
-        $this->DebugLog('State transition IDLE -> PROBE.');
+        $this->DebugLog('State transition IDLE -> PROBE. ' . $runtime['lastDecision']);
     }
 
     private function HandleProbeState(array $runtime, float $solar, float $tank, int $now): void
@@ -353,11 +410,12 @@ class SolarHotWaterPumpControl extends IPSModule
             $this->SetControllerStateVariable(self::STATE_HEATING);
             $this->SetLastDecisionVariable((string) $runtime['lastDecision']);
             $this->SetPumpRequestedVariable(true);
+            $this->SetProbeGateStatusVariable('Heating active: actual temperatures now control operation.');
             $this->DebugLog('State transition PROBE -> HEATING. ' . $runtime['lastDecision']);
             return;
         }
 
-        $probeIntervalSeconds = max(60, $this->ReadPropertyInteger('ProbeIntervalMinutes') * 60);
+        $probeIntervalSeconds = $this->DetermineNextProbeIntervalSeconds();
         $runtime['state'] = self::STATE_IDLE;
         $runtime['stateSince'] = $now;
         $runtime['probeSamples'] = [];
@@ -366,11 +424,12 @@ class SolarHotWaterPumpControl extends IPSModule
         $runtime['lastPumpOffAt'] = $now;
         $runtime['pumpRequested'] = false;
         $runtime['lastDecision'] = sprintf(
-            'Probe found insufficient solar heat: solar %.2f°C, tank %.2f°C, ΔT %.2f K < %.2f K. Pump stopped.',
+            'Probe found insufficient solar heat: solar %.2f°C, tank %.2f°C, ΔT %.2f K < %.2f K. Pump stopped. Next probe not before %d minute(s).',
             $validSolarTemperature,
             $tank,
             $delta,
-            $deltaTOn
+            $deltaTOn,
+            (int) ceil($probeIntervalSeconds / 60)
         );
 
         $this->CommandPump(false, 'Probe finished without sufficient temperature difference');
@@ -386,6 +445,7 @@ class SolarHotWaterPumpControl extends IPSModule
         $delta = $solar - $tank;
         $this->SetValidSolarTemperatureVariable($solar);
         $this->SetTemperatureDifferenceVariable($delta);
+        $this->SetProbeGateStatusVariable('Heating active: weather gate intentionally ignored.');
 
         $this->CommandPump(true, 'Solar heating active');
 
@@ -398,7 +458,7 @@ class SolarHotWaterPumpControl extends IPSModule
             $this->WriteRuntimeData($runtime);
             $this->DebugLog(
                 'Heating active: minimum run time not yet reached (' .
-                $elapsedHeating . 's of ' . $minimumHeatingRunSeconds . 's).'
+                    $elapsedHeating . 's of ' . $minimumHeatingRunSeconds . 's).'
             );
             return;
         }
@@ -413,7 +473,7 @@ class SolarHotWaterPumpControl extends IPSModule
             return;
         }
 
-        $probeIntervalSeconds = max(60, $this->ReadPropertyInteger('ProbeIntervalMinutes') * 60);
+        $probeIntervalSeconds = $this->DetermineNextProbeIntervalSeconds();
         $runtime['state'] = self::STATE_IDLE;
         $runtime['stateSince'] = $now;
         $runtime['nextProbeAt'] = $now + $probeIntervalSeconds;
@@ -421,9 +481,10 @@ class SolarHotWaterPumpControl extends IPSModule
         $runtime['lastPumpOffAt'] = $now;
         $runtime['pumpRequested'] = false;
         $runtime['lastDecision'] = sprintf(
-            'Solar heating stopped: ΔT %.2f K <= %.2f K.',
+            'Solar heating stopped: ΔT %.2f K <= %.2f K. Next probe not before %d minute(s).',
             $delta,
-            $deltaTOff
+            $deltaTOff,
+            (int) ceil($probeIntervalSeconds / 60)
         );
 
         $this->CommandPump(false, 'Temperature difference below stop threshold');
@@ -443,6 +504,7 @@ class SolarHotWaterPumpControl extends IPSModule
         $runtime['lastPumpOffAt'] = $now;
         $runtime['pumpRequested'] = false;
         $runtime['probeSamples'] = [];
+        $runtime['manualProbeRequested'] = false;
         $runtime['lastDecision'] = sprintf(
             'Tank maximum reached: %.2f°C >= %.2f°C. Pump stopped and solar charging locked out.',
             $tank,
@@ -454,12 +516,14 @@ class SolarHotWaterPumpControl extends IPSModule
         $this->SetControllerStateVariable(self::STATE_TANK_LOCKOUT);
         $this->SetLastDecisionVariable((string) $runtime['lastDecision']);
         $this->SetPumpRequestedVariable(false);
+        $this->SetProbeGateStatusVariable('Tank maximum lockout active.');
         $this->DebugLog('State transition -> TANK_MAX_LOCKOUT. ' . $runtime['lastDecision']);
     }
 
     private function HandleTankLockoutState(array $runtime, float $tank, int $now): void
     {
         $this->CommandPump(false, 'Tank lockout active');
+        $this->SetProbeGateStatusVariable('Tank maximum lockout active.');
 
         $tankMaxResume = $this->ReadPropertyFloat('TankMaxResume');
         if ($tank > $tankMaxResume) {
@@ -477,7 +541,7 @@ class SolarHotWaterPumpControl extends IPSModule
         $runtime['stateSince'] = $now;
         $runtime['nextProbeAt'] = $now + $minimumOffSeconds;
         $runtime['lastDecision'] = sprintf(
-            'Tank cooled to %.2f°C <= %.2f°C. Lockout cleared; pump remains off until the next probe.',
+            'Tank cooled to %.2f°C <= %.2f°C. Lockout cleared; pump remains off until the next weather-approved probe.',
             $tank,
             $tankMaxResume
         );
@@ -486,6 +550,7 @@ class SolarHotWaterPumpControl extends IPSModule
         $this->SetControllerStateVariable(self::STATE_IDLE);
         $this->SetLastDecisionVariable((string) $runtime['lastDecision']);
         $this->SetPumpRequestedVariable(false);
+        $this->SetProbeGateStatusVariable('Lockout cleared; waiting for next probe opportunity.');
         $this->DebugLog('State transition TANK_MAX_LOCKOUT -> IDLE. ' . $runtime['lastDecision']);
     }
 
@@ -499,35 +564,34 @@ class SolarHotWaterPumpControl extends IPSModule
         $runtime['lastPumpOffAt'] = $now;
         $runtime['pumpRequested'] = false;
         $runtime['probeSamples'] = [];
-        $runtime['lastDecision'] = 'FAULT: ' . $reason . ' Pump forced off.';
+        $runtime['manualProbeRequested'] = false;
+        $runtime['lastDecision'] = 'Fault: ' . $reason . ' Pump forced off.';
 
-        $this->ForcePumpOffIfPossible('Runtime fault: ' . $reason);
+        $this->CommandPump(false, 'Runtime fault');
         $this->WriteRuntimeData($runtime);
         $this->SetControllerStateVariable(self::STATE_FAULT);
         $this->SetLastDecisionVariable((string) $runtime['lastDecision']);
         $this->SetPumpRequestedVariable(false);
+        $this->SetProbeGateStatusVariable('Fault active.');
         $this->SetStatus(self::STATUS_RUNTIME_FAULT);
-        $this->ErrorLog((string) $runtime['lastDecision']);
+        $this->LogMessage($runtime['lastDecision'], KL_ERROR);
     }
 
     private function RecoverFromFaultIfSafe(array $runtime, float $tank): void
     {
         $tankEmergencyMax = $this->ReadPropertyFloat('TankEmergencyMax');
-        $tankMaxResume = $this->ReadPropertyFloat('TankMaxResume');
-
         if ($tank >= $tankEmergencyMax) {
-            $this->ForcePumpOffIfPossible('Fault remains active: emergency tank temperature still present');
-            $this->DebugLog('Fault remains active because tank is still above the emergency threshold.');
+            $this->CommandPump(false, 'Fault remains active: emergency tank temperature not cleared');
+            $this->WriteRuntimeData($runtime);
+            $this->DebugLog(sprintf(
+                'Fault remains active: tank %.2f°C >= emergency threshold %.2f°C.',
+                $tank,
+                $tankEmergencyMax
+            ));
             return;
         }
 
-        $validationStatus = $this->ValidateConfiguration();
-        if ($validationStatus !== self::STATUS_ACTIVE) {
-            $this->ForcePumpOffIfPossible('Fault remains active: configuration invalid');
-            $this->DebugLog('Fault remains active because configuration is invalid. Status=' . $validationStatus);
-            return;
-        }
-
+        $tankMaxResume = $this->ReadPropertyFloat('TankMaxResume');
         if ($tank > $tankMaxResume) {
             $runtime['state'] = self::STATE_TANK_LOCKOUT;
             $runtime['stateSince'] = time();
@@ -539,6 +603,7 @@ class SolarHotWaterPumpControl extends IPSModule
             $this->WriteRuntimeData($runtime);
             $this->SetControllerStateVariable(self::STATE_TANK_LOCKOUT);
             $this->SetLastDecisionVariable((string) $runtime['lastDecision']);
+            $this->SetProbeGateStatusVariable('Fault cleared; tank lockout remains active.');
             $this->SetStatus(self::STATUS_ACTIVE);
             $this->DebugLog('Fault recovery transitioned to TANK_MAX_LOCKOUT.');
             return;
@@ -553,8 +618,119 @@ class SolarHotWaterPumpControl extends IPSModule
         $this->WriteRuntimeData($runtime);
         $this->SetControllerStateVariable(self::STATE_IDLE);
         $this->SetLastDecisionVariable((string) $runtime['lastDecision']);
+        $this->SetProbeGateStatusVariable('Fault cleared; waiting for next probe opportunity.');
         $this->SetStatus(self::STATUS_ACTIVE);
         $this->DebugLog('Fault cleared. State transition FAULT -> IDLE.');
+    }
+
+    private function EvaluateProbeGate(): array
+    {
+        $radiation = null;
+        $illuminance = null;
+        $statusParts = [];
+        $allowProbe = true;
+
+        if ($this->ReadPropertyBoolean('UseSolarRadiationGate')) {
+            $radiation = $this->ReadNumericVariable($this->ReadPropertyInteger('SolarRadiationVariableID'));
+            if ($radiation === null) {
+                $allowProbe = false;
+                $statusParts[] = 'solar radiation value unavailable';
+            } else {
+                $minimumRadiation = $this->ReadPropertyFloat('MinimumRadiationForProbe');
+                if ($radiation < $minimumRadiation) {
+                    $allowProbe = false;
+                    $statusParts[] = sprintf(
+                        'solar radiation %.1f W/m² below minimum %.1f W/m²',
+                        $radiation,
+                        $minimumRadiation
+                    );
+                } else {
+                    $statusParts[] = sprintf(
+                        'solar radiation %.1f W/m² meets minimum %.1f W/m²',
+                        $radiation,
+                        $minimumRadiation
+                    );
+                }
+            }
+        } else {
+            $statusParts[] = 'solar radiation gate disabled';
+        }
+
+        if ($this->ReadPropertyBoolean('UseIlluminanceGate')) {
+            $illuminance = $this->ReadNumericVariable($this->ReadPropertyInteger('IlluminanceVariableID'));
+            if ($illuminance === null) {
+                $allowProbe = false;
+                $statusParts[] = 'illuminance value unavailable';
+            } else {
+                $minimumIlluminance = $this->ReadPropertyFloat('MinimumIlluminanceForProbe');
+                if ($illuminance < $minimumIlluminance) {
+                    $allowProbe = false;
+                    $statusParts[] = sprintf(
+                        'illuminance %.1f lx below minimum %.1f lx',
+                        $illuminance,
+                        $minimumIlluminance
+                    );
+                } else {
+                    $statusParts[] = sprintf(
+                        'illuminance %.1f lx meets minimum %.1f lx',
+                        $illuminance,
+                        $minimumIlluminance
+                    );
+                }
+            }
+        } else {
+            $statusParts[] = 'illuminance gate disabled';
+        }
+
+        return [
+            'allowProbe' => $allowProbe,
+            'radiation' => $radiation,
+            'illuminance' => $illuminance,
+            'status' => implode('; ', $statusParts) . '.',
+        ];
+    }
+
+    private function DetermineNextProbeIntervalSeconds(): int
+    {
+        if (!$this->ReadPropertyBoolean('UseSolarRadiationGate')) {
+            return max(60, $this->ReadPropertyInteger('ProbeIntervalMinutes') * 60);
+        }
+
+        $radiation = $this->ReadNumericVariable($this->ReadPropertyInteger('SolarRadiationVariableID'));
+        if ($radiation === null) {
+            return max(60, $this->ReadPropertyInteger('RadiationBlockedRecheckMinutes') * 60);
+        }
+
+        $this->SetLastSolarRadiationVariable($radiation);
+
+        $minimumRadiation = $this->ReadPropertyFloat('MinimumRadiationForProbe');
+        $mediumRadiation = $this->ReadPropertyFloat('MediumRadiationThreshold');
+        $highRadiation = $this->ReadPropertyFloat('HighRadiationThreshold');
+
+        if ($radiation < $minimumRadiation) {
+            return max(60, $this->ReadPropertyInteger('RadiationBlockedRecheckMinutes') * 60);
+        }
+
+        if ($radiation >= $highRadiation) {
+            return max(60, $this->ReadPropertyInteger('HighRadiationProbeIntervalMinutes') * 60);
+        }
+
+        if ($radiation >= $mediumRadiation) {
+            return max(60, $this->ReadPropertyInteger('MediumRadiationProbeIntervalMinutes') * 60);
+        }
+
+        return max(60, $this->ReadPropertyInteger('LowRadiationProbeIntervalMinutes') * 60);
+    }
+
+    private function ApplyProbeGateMeasurementVariables(array $probeGate): void
+    {
+        if (isset($probeGate['radiation']) && is_numeric($probeGate['radiation'])) {
+            $this->SetLastSolarRadiationVariable((float) $probeGate['radiation']);
+        }
+
+        if (isset($probeGate['illuminance']) && is_numeric($probeGate['illuminance'])) {
+            $this->SetLastIlluminanceVariable((float) $probeGate['illuminance']);
+        }
     }
 
     private function ValidateConfiguration(): int
@@ -567,9 +743,11 @@ class SolarHotWaterPumpControl extends IPSModule
             return self::STATUS_CONFIG_INCOMPLETE;
         }
 
-        if (!IPS_VariableExists($solarVariableID) ||
+        if (
+            !IPS_VariableExists($solarVariableID) ||
             !IPS_VariableExists($tankVariableID) ||
-            !IPS_VariableExists($pumpVariableID)) {
+            !IPS_VariableExists($pumpVariableID)
+        ) {
             return self::STATUS_CONFIG_INCOMPLETE;
         }
 
@@ -585,6 +763,28 @@ class SolarHotWaterPumpControl extends IPSModule
             return self::STATUS_PUMP_ACTION_MISSING;
         }
 
+        if ($this->ReadPropertyBoolean('UseSolarRadiationGate')) {
+            $radiationVariableID = $this->ReadPropertyInteger('SolarRadiationVariableID');
+            if ($radiationVariableID <= 0 || !IPS_VariableExists($radiationVariableID)) {
+                return self::STATUS_CONFIG_INCOMPLETE;
+            }
+
+            if (!$this->IsNumericVariable($radiationVariableID)) {
+                return self::STATUS_VARIABLE_TYPE_INVALID;
+            }
+        }
+
+        if ($this->ReadPropertyBoolean('UseIlluminanceGate')) {
+            $illuminanceVariableID = $this->ReadPropertyInteger('IlluminanceVariableID');
+            if ($illuminanceVariableID <= 0 || !IPS_VariableExists($illuminanceVariableID)) {
+                return self::STATUS_CONFIG_INCOMPLETE;
+            }
+
+            if (!$this->IsNumericVariable($illuminanceVariableID)) {
+                return self::STATUS_VARIABLE_TYPE_INVALID;
+            }
+        }
+
         $deltaTOn = $this->ReadPropertyFloat('DeltaTOn');
         $deltaTOff = $this->ReadPropertyFloat('DeltaTOff');
         $tankMaxStop = $this->ReadPropertyFloat('TankMaxStop');
@@ -592,6 +792,9 @@ class SolarHotWaterPumpControl extends IPSModule
         $tankEmergencyMax = $this->ReadPropertyFloat('TankEmergencyMax');
         $probeRunSeconds = $this->ReadPropertyInteger('ProbeRunSeconds');
         $probeEvaluationWindowSeconds = $this->ReadPropertyInteger('ProbeEvaluationWindowSeconds');
+        $minimumRadiation = $this->ReadPropertyFloat('MinimumRadiationForProbe');
+        $mediumRadiation = $this->ReadPropertyFloat('MediumRadiationThreshold');
+        $highRadiation = $this->ReadPropertyFloat('HighRadiationThreshold');
 
         if ($deltaTOn <= $deltaTOff) {
             return self::STATUS_PARAMETER_INVALID;
@@ -606,6 +809,25 @@ class SolarHotWaterPumpControl extends IPSModule
         }
 
         if ($probeEvaluationWindowSeconds > $probeRunSeconds) {
+            return self::STATUS_PARAMETER_INVALID;
+        }
+
+        if ($this->ReadPropertyBoolean('UseSolarRadiationGate')) {
+            if ($minimumRadiation < 0.0 || $mediumRadiation <= $minimumRadiation || $highRadiation <= $mediumRadiation) {
+                return self::STATUS_PARAMETER_INVALID;
+            }
+
+            if (
+                $this->ReadPropertyInteger('RadiationBlockedRecheckMinutes') < 1 ||
+                $this->ReadPropertyInteger('LowRadiationProbeIntervalMinutes') < 1 ||
+                $this->ReadPropertyInteger('MediumRadiationProbeIntervalMinutes') < 1 ||
+                $this->ReadPropertyInteger('HighRadiationProbeIntervalMinutes') < 1
+            ) {
+                return self::STATUS_PARAMETER_INVALID;
+            }
+        }
+
+        if ($this->ReadPropertyBoolean('UseIlluminanceGate') && $this->ReadPropertyFloat('MinimumIlluminanceForProbe') < 0.0) {
             return self::STATUS_PARAMETER_INVALID;
         }
 
@@ -625,7 +847,7 @@ class SolarHotWaterPumpControl extends IPSModule
         return (int) ($variable['VariableType'] ?? -1) === 0;
     }
 
-    private function ReadTemperatureVariable(int $variableID): ?float
+    private function ReadNumericVariable(int $variableID): ?float
     {
         if ($variableID <= 0 || !IPS_VariableExists($variableID)) {
             return null;
@@ -639,53 +861,38 @@ class SolarHotWaterPumpControl extends IPSModule
         return (float) $value;
     }
 
-    private function CommandPump(bool $turnOn, string $reason): void
+    private function CommandPump(bool $on, string $reason): void
     {
         $pumpVariableID = $this->ReadPropertyInteger('PumpSwitchVariableID');
-        if ($pumpVariableID <= 0 || !IPS_VariableExists($pumpVariableID)) {
-            $this->DebugLog('Pump command skipped: pump variable unavailable. Desired=' . ($turnOn ? 'ON' : 'OFF') . '.');
+        if ($pumpVariableID <= 0 || !IPS_VariableExists($pumpVariableID) || !HasAction($pumpVariableID)) {
+            $this->DebugLog('Pump command skipped because pump variable is unavailable or has no action. Reason=' . $reason);
             return;
         }
 
-        if (!HasAction($pumpVariableID)) {
-            $this->WarningLog('Pump command skipped: variable ' . $pumpVariableID . ' has no action.');
-            return;
-        }
+        $requestValue = $on
+            ? $this->ReadPropertyBoolean('PumpOnValue')
+            : !$this->ReadPropertyBoolean('PumpOnValue');
 
-        $pumpOnValue = $this->ReadPropertyBoolean('PumpOnValue');
-        $actionValue = $turnOn ? $pumpOnValue : !$pumpOnValue;
-        $currentValue = (bool) GetValue($pumpVariableID);
-
-        if ($currentValue === $actionValue) {
-            $this->SetPumpRequestedVariable($turnOn);
-            $this->DebugLog(
-                'Pump already in requested state ' . ($turnOn ? 'ON' : 'OFF') .
-                '. Reason=' . $reason . '.'
-            );
-            return;
-        }
-
-        $this->DebugLog(
-            'RequestAction pump command ' . ($turnOn ? 'ON' : 'OFF') .
-            ' using action value ' . ($actionValue ? 'TRUE' : 'FALSE') .
-            '. Reason=' . $reason . '.'
-        );
-
-        RequestAction($pumpVariableID, $actionValue);
-        $this->SetPumpRequestedVariable($turnOn);
+        RequestAction($pumpVariableID, $requestValue);
+        $this->SetPumpRequestedVariable($on);
+        $this->DebugLog(sprintf(
+            'Pump RequestAction sent: requestedPump=%s actionValue=%s reason=%s.',
+            $on ? 'ON' : 'OFF',
+            $requestValue ? 'TRUE' : 'FALSE',
+            $reason
+        ));
     }
 
     private function ForcePumpOffIfPossible(string $reason): void
     {
         $pumpVariableID = $this->ReadPropertyInteger('PumpSwitchVariableID');
         if ($pumpVariableID <= 0 || !IPS_VariableExists($pumpVariableID) || !HasAction($pumpVariableID)) {
-            $this->DebugLog('Pump off request skipped: no usable pump action. Reason=' . $reason . '.');
             $this->SetPumpRequestedVariable(false);
+            $this->DebugLog('Pump OFF request skipped because no valid pump action is currently available. Reason=' . $reason);
             return;
         }
 
         $this->CommandPump(false, $reason);
-        $this->SetPumpRequestedVariable(false);
     }
 
     private function GetDefaultRuntimeData(): array
@@ -693,15 +900,16 @@ class SolarHotWaterPumpControl extends IPSModule
         return [
             'state' => self::STATE_IDLE,
             'stateSince' => 0,
+            'pumpRequested' => false,
+            'lastDecision' => '',
             'nextProbeAt' => 0,
             'probeStartedAt' => 0,
+            'probeSamples' => [],
             'heatingStartedAt' => 0,
             'lastPumpChangeAt' => 0,
             'lastPumpOffAt' => 0,
-            'pumpRequested' => false,
-            'probeSamples' => [],
             'faultReason' => '',
-            'lastDecision' => 'Controller created; waiting for configuration.'
+            'manualProbeRequested' => false,
         ];
     }
 
@@ -709,7 +917,6 @@ class SolarHotWaterPumpControl extends IPSModule
     {
         $raw = $this->ReadAttributeString('RuntimeData');
         $decoded = json_decode($raw, true);
-
         if (!is_array($decoded)) {
             return $this->GetDefaultRuntimeData();
         }
@@ -724,27 +931,50 @@ class SolarHotWaterPumpControl extends IPSModule
 
     private function SetControllerStateVariable(string $value): void
     {
-        SetValue($this->GetIDForIdent('ControllerState'), $value);
+        $this->SetValueIfChanged('ControllerState', $value);
     }
 
     private function SetLastDecisionVariable(string $value): void
     {
-        SetValue($this->GetIDForIdent('LastDecision'), $value);
+        $this->SetValueIfChanged('LastDecision', $value);
     }
 
     private function SetPumpRequestedVariable(bool $value): void
     {
-        SetValue($this->GetIDForIdent('PumpRequested'), $value);
+        $this->SetValueIfChanged('PumpRequested', $value);
     }
 
     private function SetValidSolarTemperatureVariable(float $value): void
     {
-        SetValue($this->GetIDForIdent('ValidSolarTemperature'), $value);
+        $this->SetValueIfChanged('ValidSolarTemperature', $value);
     }
 
     private function SetTemperatureDifferenceVariable(float $value): void
     {
-        SetValue($this->GetIDForIdent('TemperatureDifference'), $value);
+        $this->SetValueIfChanged('TemperatureDifference', $value);
+    }
+
+    private function SetProbeGateStatusVariable(string $value): void
+    {
+        $this->SetValueIfChanged('ProbeGateStatus', $value);
+    }
+
+    private function SetLastSolarRadiationVariable(float $value): void
+    {
+        $this->SetValueIfChanged('LastSolarRadiation', $value);
+    }
+
+    private function SetLastIlluminanceVariable(float $value): void
+    {
+        $this->SetValueIfChanged('LastIlluminance', $value);
+    }
+
+    private function SetValueIfChanged(string $ident, $value): void
+    {
+        $variableID = $this->GetIDForIdent($ident);
+        if (GetValue($variableID) !== $value) {
+            SetValue($variableID, $value);
+        }
     }
 
     private function DebugLog(string $message): void
@@ -752,15 +982,5 @@ class SolarHotWaterPumpControl extends IPSModule
         if ($this->ReadPropertyBoolean('Debug')) {
             $this->LogMessage($message, KL_MESSAGE);
         }
-    }
-
-    private function WarningLog(string $message): void
-    {
-        $this->LogMessage($message, KL_WARNING);
-    }
-
-    private function ErrorLog(string $message): void
-    {
-        $this->LogMessage($message, KL_ERROR);
     }
 }

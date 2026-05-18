@@ -2,7 +2,7 @@
     "elements": [
         {
             "type": "Label",
-            "label": "Solar thermal pump controller with active probe cycles for delayed collector temperature sensing."
+            "label": "Solar thermal pump controller with active probe cycles for delayed collector temperature sensing and optional weather-station probe gating."
         },
         {
             "type": "CheckBox",
@@ -53,6 +53,126 @@
         },
         {
             "type": "ExpansionPanel",
+            "caption": "Weather-station probe gating",
+            "items": [
+                {
+                    "type": "Label",
+                    "label": "The weather gate only decides whether an automatic probe is worthwhile. Once heating is active, real water temperatures control pump shutdown."
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "UseSolarRadiationGate",
+                    "caption": "Use solar radiation in W/m² to allow or block automatic probe cycles"
+                },
+                {
+                    "type": "SelectVariable",
+                    "name": "SolarRadiationVariableID",
+                    "caption": "Solar radiation variable in W/m²",
+                    "validVariableTypes": [
+                        1,
+                        2
+                    ]
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "NumberSpinner",
+                            "name": "MinimumRadiationForProbe",
+                            "caption": "Minimum radiation for probe",
+                            "digits": 1,
+                            "minimum": 0.0,
+                            "maximum": 2000.0,
+                            "width": "45%"
+                        },
+                        {
+                            "type": "NumberSpinner",
+                            "name": "RadiationBlockedRecheckMinutes",
+                            "caption": "Recheck delay when radiation is too low",
+                            "minimum": 1,
+                            "maximum": 240,
+                            "width": "45%"
+                        }
+                    ]
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "NumberSpinner",
+                            "name": "MediumRadiationThreshold",
+                            "caption": "Medium radiation threshold",
+                            "digits": 1,
+                            "minimum": 0.0,
+                            "maximum": 2000.0,
+                            "width": "45%"
+                        },
+                        {
+                            "type": "NumberSpinner",
+                            "name": "HighRadiationThreshold",
+                            "caption": "High radiation threshold",
+                            "digits": 1,
+                            "minimum": 0.0,
+                            "maximum": 2000.0,
+                            "width": "45%"
+                        }
+                    ]
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "NumberSpinner",
+                            "name": "LowRadiationProbeIntervalMinutes",
+                            "caption": "Probe interval at low useful radiation",
+                            "minimum": 1,
+                            "maximum": 240,
+                            "width": "32%"
+                        },
+                        {
+                            "type": "NumberSpinner",
+                            "name": "MediumRadiationProbeIntervalMinutes",
+                            "caption": "Probe interval at medium radiation",
+                            "minimum": 1,
+                            "maximum": 240,
+                            "width": "32%"
+                        },
+                        {
+                            "type": "NumberSpinner",
+                            "name": "HighRadiationProbeIntervalMinutes",
+                            "caption": "Probe interval at high radiation",
+                            "minimum": 1,
+                            "maximum": 240,
+                            "width": "32%"
+                        }
+                    ]
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "UseIlluminanceGate",
+                    "caption": "Also require minimum illuminance in lux for automatic probe cycles"
+                },
+                {
+                    "type": "SelectVariable",
+                    "name": "IlluminanceVariableID",
+                    "caption": "Illuminance variable in lux",
+                    "validVariableTypes": [
+                        1,
+                        2
+                    ]
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "MinimumIlluminanceForProbe",
+                    "caption": "Minimum illuminance for probe",
+                    "digits": 1,
+                    "minimum": 0.0,
+                    "maximum": 200000.0
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
             "caption": "Temperature control",
             "items": [
                 {
@@ -65,7 +185,7 @@
                             "digits": 1,
                             "minimum": 0.1,
                             "maximum": 50.0,
-                            "width": "100%"
+                            "width": "45%"
                         },
                         {
                             "type": "NumberSpinner",
@@ -74,7 +194,7 @@
                             "digits": 1,
                             "minimum": 0.0,
                             "maximum": 50.0,
-                            "width": "100%"
+                            "width": "45%"
                         }
                     ]
                 },
@@ -88,7 +208,7 @@
                             "digits": 1,
                             "minimum": 20.0,
                             "maximum": 95.0,
-                            "width": "100%"
+                            "width": "45%"
                         },
                         {
                             "type": "NumberSpinner",
@@ -97,7 +217,7 @@
                             "digits": 1,
                             "minimum": 20.0,
                             "maximum": 95.0,
-                            "width": "100%"
+                            "width": "45%"
                         }
                     ]
                 },
@@ -121,10 +241,10 @@
                         {
                             "type": "NumberSpinner",
                             "name": "ProbeIntervalMinutes",
-                            "caption": "Probe interval",
+                            "caption": "Fallback probe interval when radiation gating is disabled",
                             "minimum": 1,
                             "maximum": 180,
-                            "width": "100%"
+                            "width": "45%"
                         },
                         {
                             "type": "NumberSpinner",
@@ -132,7 +252,7 @@
                             "caption": "Probe pump runtime",
                             "minimum": 5,
                             "maximum": 600,
-                            "width": "100%"
+                            "width": "45%"
                         }
                     ]
                 },
@@ -158,7 +278,7 @@
                             "caption": "Minimum heating run time",
                             "minimum": 0,
                             "maximum": 3600,
-                            "width": "100%"
+                            "width": "45%"
                         },
                         {
                             "type": "NumberSpinner",
@@ -166,7 +286,7 @@
                             "caption": "Minimum pump off time",
                             "minimum": 0,
                             "maximum": 3600,
-                            "width": "100%"
+                            "width": "45%"
                         }
                     ]
                 },
@@ -183,7 +303,7 @@
     "actions": [
         {
             "type": "Label",
-            "label": "Test actions use the last accepted configuration."
+            "label": "Test actions use the last accepted configuration. Manual probe bypasses the weather gate once."
         },
         {
             "type": "Button",
