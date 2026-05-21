@@ -38,7 +38,24 @@
             "Last Decision": "Letzte Entscheidung",
             "Pump Requested": "Pumpenanforderung",
             "Valid Solar Temperature": "Gültige Solartemperatur",
-            "Temperature Difference": "Temperaturdifferenz"
+            "Temperature Difference": "Temperaturdifferenz",
+            "Weather-station probe gating": "Wetterstations-Sperre für Messfahrten",
+            "Optional. These settings only decide whether an automatic probe cycle is worth starting. Active heating is still controlled by water temperatures.": "Optional. Diese Einstellungen entscheiden nur, ob eine automatische Messfahrt sinnvoll ist. Aktives Heizen wird weiterhin über die Wassertemperaturen geregelt.",
+            "Use solar radiation gate for automatic probes": "Solarstrahlung als Freigabe für automatische Messfahrten verwenden",
+            "Solar radiation variable (W/m²)": "Solarstrahlungsvariable (W/m²)",
+            "Minimum radiation for probe (W/m²)": "Mindeststrahlung für Messfahrt (W/m²)",
+            "Recheck if radiation too low (min)": "Erneut prüfen bei zu niedriger Strahlung (Min.)",
+            "Medium radiation threshold (W/m²)": "Schwellwert mittlere Strahlung (W/m²)",
+            "High radiation threshold (W/m²)": "Schwellwert hohe Strahlung (W/m²)",
+            "Low radiation probe interval (min)": "Messfahrt-Intervall bei niedriger Strahlung (Min.)",
+            "Medium radiation probe interval (min)": "Messfahrt-Intervall bei mittlerer Strahlung (Min.)",
+            "High radiation probe interval (min)": "Messfahrt-Intervall bei hoher Strahlung (Min.)",
+            "Use illuminance as additional probe gate": "Beleuchtungsstärke als zusätzliche Messfahrt-Freigabe verwenden",
+            "Illuminance variable (lux)": "Beleuchtungsstärke-Variable (Lux)",
+            "Minimum illuminance for probe (lux)": "Mindest-Beleuchtungsstärke für Messfahrt (Lux)",
+            "Probe Gate Status": "Status Messfahrt-Freigabe",
+            "Last Solar Radiation": "Letzte Solarstrahlung",
+            "Last Illuminance": "Letzte Beleuchtungsstärke"
         }
     }
 }

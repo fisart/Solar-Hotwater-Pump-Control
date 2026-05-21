@@ -46,20 +46,19 @@ class SolarHotWaterPumpControl extends IPSModule
         $this->RegisterPropertyInteger('ProbeRunSeconds', 60);
         $this->RegisterPropertyInteger('ProbeEvaluationWindowSeconds', 20);
 
-        // Optional weather-station gate for automatic probes
+        // Weather-station probe gate
         $this->RegisterPropertyBoolean('UseSolarRadiationGate', false);
         $this->RegisterPropertyInteger('SolarRadiationVariableID', 0);
-        $this->RegisterPropertyFloat('RadiationProbeThreshold', 120.0);
+        $this->RegisterPropertyFloat('RadiationMinimumProbe', 120.0);
         $this->RegisterPropertyFloat('RadiationMediumThreshold', 250.0);
         $this->RegisterPropertyFloat('RadiationHighThreshold', 500.0);
-        $this->RegisterPropertyInteger('RadiationBelowThresholdRecheckMinutes', 15);
         $this->RegisterPropertyInteger('RadiationLowProbeIntervalMinutes', 30);
         $this->RegisterPropertyInteger('RadiationMediumProbeIntervalMinutes', 15);
         $this->RegisterPropertyInteger('RadiationHighProbeIntervalMinutes', 5);
-
+        $this->RegisterPropertyInteger('RadiationLowRecheckMinutes', 15);
         $this->RegisterPropertyBoolean('UseIlluminanceGate', false);
         $this->RegisterPropertyInteger('IlluminanceVariableID', 0);
-        $this->RegisterPropertyFloat('IlluminanceProbeThreshold', 10000.0);
+        $this->RegisterPropertyFloat('IlluminanceMinimumProbe', 10000.0);
 
         // Anti-cycling and scheduler
         $this->RegisterPropertyInteger('MinHeatingRunSeconds', 180);
@@ -104,7 +103,6 @@ class SolarHotWaterPumpControl extends IPSModule
         $runtime = $this->GetRuntimeData();
         $this->SetControllerStateVariable((string) ($runtime['state'] ?? self::STATE_IDLE));
         $this->SetPumpRequestedVariable((bool) ($runtime['pumpRequested'] ?? false));
-        $this->SetProbeGateStatusVariable((string) ($runtime['lastProbeGateStatus'] ?? 'Probe gate not yet evaluated.'));
 
         if (!$this->ReadPropertyBoolean('Enabled')) {
             $this->SetTimerInterval('ControlLoop', 0);
@@ -113,12 +111,10 @@ class SolarHotWaterPumpControl extends IPSModule
             $runtime = $this->GetDefaultRuntimeData();
             $runtime['state'] = self::STATE_IDLE;
             $runtime['lastDecision'] = 'Controller disabled; pump forced off if possible.';
-            $runtime['lastProbeGateStatus'] = 'Controller disabled; automatic probe gate inactive.';
             $runtime['nextProbeAt'] = 0;
             $this->WriteRuntimeData($runtime);
             $this->SetControllerStateVariable('DISABLED');
             $this->SetLastDecisionVariable((string) $runtime['lastDecision']);
-            $this->SetProbeGateStatusVariable((string) $runtime['lastProbeGateStatus']);
             $this->SetStatus(self::STATUS_DISABLED);
             $this->DebugLog('ApplyChanges completed: controller disabled.');
             return;
@@ -130,7 +126,6 @@ class SolarHotWaterPumpControl extends IPSModule
             $this->ForcePumpOffIfPossible('Configuration invalid; pump forced off where possible');
             $this->SetStatus($validationStatus);
             $this->SetLastDecisionVariable('Configuration invalid; control loop stopped.');
-            $this->SetProbeGateStatusVariable('Configuration invalid; automatic probe gate unavailable.');
             $this->DebugLog('ApplyChanges stopped controller due to invalid configuration. Status=' . $validationStatus);
             return;
         }
@@ -252,14 +247,12 @@ class SolarHotWaterPumpControl extends IPSModule
         $runtime['state'] = self::STATE_IDLE;
         $runtime['nextProbeAt'] = 0;
         $runtime['probeSamples'] = [];
-        $runtime['manualProbeRequested'] = true;
+        $runtime['manualProbeBypass'] = true;
         $runtime['lastDecision'] = 'Manual probe requested; weather gate will be bypassed once.';
-        $runtime['lastProbeGateStatus'] = 'Manual probe pending: weather gate bypass requested.';
         $this->WriteRuntimeData($runtime);
         $this->SetControllerStateVariable(self::STATE_IDLE);
         $this->SetLastDecisionVariable((string) $runtime['lastDecision']);
-        $this->SetProbeGateStatusVariable((string) $runtime['lastProbeGateStatus']);
-        $this->DebugLog('Manual probe requested; next Tick will start the probe immediately and bypass the weather gate once.');
+        $this->DebugLog('Manual probe requested; next Tick will start the probe immediately.');
 
         $this->Tick();
     }
@@ -275,12 +268,10 @@ class SolarHotWaterPumpControl extends IPSModule
         $runtime['lastPumpOffAt'] = $now;
         $runtime['nextProbeAt'] = $now + max(0, $this->ReadPropertyInteger('MinOffSeconds'));
         $runtime['lastDecision'] = 'Controller reset manually; pump switched off.';
-        $runtime['lastProbeGateStatus'] = 'Controller reset; automatic probe gate will be evaluated at the next due probe.';
         $this->WriteRuntimeData($runtime);
 
         $this->SetControllerStateVariable(self::STATE_IDLE);
         $this->SetLastDecisionVariable((string) $runtime['lastDecision']);
-        $this->SetProbeGateStatusVariable((string) $runtime['lastProbeGateStatus']);
         $this->SetPumpRequestedVariable(false);
         $this->SetStatus($this->ReadPropertyBoolean('Enabled') ? self::STATUS_ACTIVE : self::STATUS_DISABLED);
         $this->DebugLog('Controller reset manually. Next probe at timestamp ' . $runtime['nextProbeAt'] . '.');
@@ -306,31 +297,19 @@ class SolarHotWaterPumpControl extends IPSModule
             return;
         }
 
-        $manualProbeRequested = (bool) ($runtime['manualProbeRequested'] ?? false);
-        if ($manualProbeRequested) {
-            $gateDecision = [
-                'allowed' => true,
-                'intervalSeconds' => max(60, $this->ReadPropertyInteger('ProbeIntervalMinutes') * 60),
-                'recheckSeconds' => 0,
-                'status' => 'Manual probe started: weather gate bypassed once.',
-                'radiation' => null,
-                'illuminance' => null
-            ];
-        } else {
-            $gateDecision = $this->EvaluateAutomaticProbeGate();
-        }
+        $manualBypass = (bool) ($runtime['manualProbeBypass'] ?? false);
+        $gate = $this->EvaluateProbeGate($manualBypass);
+        $runtime['manualProbeBypass'] = false;
+        $runtime['lastProbeGateStatus'] = (string) $gate['message'];
+        $this->SetProbeGateStatusVariable((string) $gate['message']);
 
-        $this->ApplyProbeGateSnapshot($gateDecision);
-
-        if (!(bool) ($gateDecision['allowed'] ?? false)) {
-            $recheckSeconds = max(60, (int) ($gateDecision['recheckSeconds'] ?? 60));
-            $runtime['nextProbeAt'] = $now + $recheckSeconds;
-            $runtime['lastProbeGateStatus'] = (string) ($gateDecision['status'] ?? 'Automatic probe blocked by weather gate.');
-            $runtime['lastDecision'] = $runtime['lastProbeGateStatus'];
+        if (!$gate['allowed']) {
+            $delaySeconds = (int) $gate['nextCheckSeconds'];
+            $runtime['nextProbeAt'] = $now + max(60, $delaySeconds);
+            $runtime['lastDecision'] = (string) $gate['message'];
             $this->WriteRuntimeData($runtime);
-            $this->SetProbeGateStatusVariable((string) $runtime['lastProbeGateStatus']);
             $this->SetLastDecisionVariable((string) $runtime['lastDecision']);
-            $this->DebugLog('Idle: ' . $runtime['lastDecision']);
+            $this->DebugLog('Idle: automatic probe skipped. ' . $runtime['lastDecision']);
             return;
         }
 
@@ -338,16 +317,14 @@ class SolarHotWaterPumpControl extends IPSModule
         $runtime['stateSince'] = $now;
         $runtime['probeStartedAt'] = $now;
         $runtime['probeSamples'] = [];
-        $runtime['manualProbeRequested'] = false;
-        $runtime['lastProbeGateStatus'] = (string) ($gateDecision['status'] ?? 'Automatic probe gate open.');
-        $runtime['lastDecision'] = $runtime['lastProbeGateStatus'] . ' Probe cycle started to refresh solar circuit temperature.';
+        $runtime['activeProbeIntervalSeconds'] = (int) $gate['probeIntervalSeconds'];
+        $runtime['lastDecision'] = (string) $gate['message'] . ' Probe cycle started to refresh solar circuit temperature.';
         $runtime['pumpRequested'] = true;
         $runtime['lastPumpChangeAt'] = $now;
 
         $this->CommandPump(true, 'Starting probe cycle');
         $this->WriteRuntimeData($runtime);
         $this->SetControllerStateVariable(self::STATE_PROBE);
-        $this->SetProbeGateStatusVariable((string) $runtime['lastProbeGateStatus']);
         $this->SetLastDecisionVariable((string) $runtime['lastDecision']);
         $this->SetPumpRequestedVariable(true);
         $this->DebugLog('State transition IDLE -> PROBE. ' . $runtime['lastDecision']);
@@ -421,33 +398,27 @@ class SolarHotWaterPumpControl extends IPSModule
             return;
         }
 
-        $gateDecision = $this->EvaluateAutomaticProbeGate();
-        $this->ApplyProbeGateSnapshot($gateDecision);
-        $nextProbeDelaySeconds = (bool) ($gateDecision['allowed'] ?? false)
-            ? max(60, (int) ($gateDecision['intervalSeconds'] ?? 60))
-            : max(60, (int) ($gateDecision['recheckSeconds'] ?? 60));
-
+        $probeIntervalSeconds = max(60, (int) ($runtime['activeProbeIntervalSeconds'] ?? $this->GetProbeIntervalSecondsForCurrentWeather()));
         $runtime['state'] = self::STATE_IDLE;
         $runtime['stateSince'] = $now;
         $runtime['probeSamples'] = [];
-        $runtime['nextProbeAt'] = $now + $nextProbeDelaySeconds;
+        $runtime['nextProbeAt'] = $now + $probeIntervalSeconds;
         $runtime['lastPumpChangeAt'] = $now;
         $runtime['lastPumpOffAt'] = $now;
         $runtime['pumpRequested'] = false;
-        $runtime['lastProbeGateStatus'] = (string) ($gateDecision['status'] ?? 'Next probe scheduling calculated.');
         $runtime['lastDecision'] = sprintf(
-            'Probe found insufficient solar heat: solar %.2f°C, tank %.2f°C, ΔT %.2f K < %.2f K. Pump stopped. %s',
+            'Probe found insufficient solar heat: solar %.2f°C, tank %.2f°C, ΔT %.2f K < %.2f K. Pump stopped. Next probe in %d min. %s',
             $validSolarTemperature,
             $tank,
             $delta,
             $deltaTOn,
-            $runtime['lastProbeGateStatus']
+            (int) round($probeIntervalSeconds / 60),
+            (string) ($runtime['lastProbeGateStatus'] ?? '')
         );
 
         $this->CommandPump(false, 'Probe finished without sufficient temperature difference');
         $this->WriteRuntimeData($runtime);
         $this->SetControllerStateVariable(self::STATE_IDLE);
-        $this->SetProbeGateStatusVariable((string) $runtime['lastProbeGateStatus']);
         $this->SetLastDecisionVariable((string) $runtime['lastDecision']);
         $this->SetPumpRequestedVariable(false);
         $this->DebugLog('State transition PROBE -> IDLE. ' . $runtime['lastDecision']);
@@ -470,7 +441,7 @@ class SolarHotWaterPumpControl extends IPSModule
             $this->WriteRuntimeData($runtime);
             $this->DebugLog(
                 'Heating active: minimum run time not yet reached (' .
-                    $elapsedHeating . 's of ' . $minimumHeatingRunSeconds . 's).'
+                $elapsedHeating . 's of ' . $minimumHeatingRunSeconds . 's).'
             );
             return;
         }
@@ -485,30 +456,22 @@ class SolarHotWaterPumpControl extends IPSModule
             return;
         }
 
-        $gateDecision = $this->EvaluateAutomaticProbeGate();
-        $this->ApplyProbeGateSnapshot($gateDecision);
-        $nextProbeDelaySeconds = (bool) ($gateDecision['allowed'] ?? false)
-            ? max(60, (int) ($gateDecision['intervalSeconds'] ?? 60))
-            : max(60, (int) ($gateDecision['recheckSeconds'] ?? 60));
-
+        $probeIntervalSeconds = max(60, $this->GetProbeIntervalSecondsForCurrentWeather());
         $runtime['state'] = self::STATE_IDLE;
         $runtime['stateSince'] = $now;
-        $runtime['nextProbeAt'] = $now + $nextProbeDelaySeconds;
+        $runtime['nextProbeAt'] = $now + $probeIntervalSeconds;
         $runtime['lastPumpChangeAt'] = $now;
         $runtime['lastPumpOffAt'] = $now;
         $runtime['pumpRequested'] = false;
-        $runtime['lastProbeGateStatus'] = (string) ($gateDecision['status'] ?? 'Next probe scheduling calculated.');
         $runtime['lastDecision'] = sprintf(
-            'Solar heating stopped: ΔT %.2f K <= %.2f K. %s',
+            'Solar heating stopped: ΔT %.2f K <= %.2f K.',
             $delta,
-            $deltaTOff,
-            $runtime['lastProbeGateStatus']
+            $deltaTOff
         );
 
         $this->CommandPump(false, 'Temperature difference below stop threshold');
         $this->WriteRuntimeData($runtime);
         $this->SetControllerStateVariable(self::STATE_IDLE);
-        $this->SetProbeGateStatusVariable((string) $runtime['lastProbeGateStatus']);
         $this->SetLastDecisionVariable((string) $runtime['lastDecision']);
         $this->SetPumpRequestedVariable(false);
         $this->DebugLog('State transition HEATING -> IDLE. ' . $runtime['lastDecision']);
@@ -647,11 +610,9 @@ class SolarHotWaterPumpControl extends IPSModule
             return self::STATUS_CONFIG_INCOMPLETE;
         }
 
-        if (
-            !IPS_VariableExists($solarVariableID) ||
+        if (!IPS_VariableExists($solarVariableID) ||
             !IPS_VariableExists($tankVariableID) ||
-            !IPS_VariableExists($pumpVariableID)
-        ) {
+            !IPS_VariableExists($pumpVariableID)) {
             return self::STATUS_CONFIG_INCOMPLETE;
         }
 
@@ -675,6 +636,23 @@ class SolarHotWaterPumpControl extends IPSModule
         $probeRunSeconds = $this->ReadPropertyInteger('ProbeRunSeconds');
         $probeEvaluationWindowSeconds = $this->ReadPropertyInteger('ProbeEvaluationWindowSeconds');
 
+        $useRadiationGate = $this->ReadPropertyBoolean('UseSolarRadiationGate');
+        $radiationVariableID = $this->ReadPropertyInteger('SolarRadiationVariableID');
+        $useIlluminanceGate = $this->ReadPropertyBoolean('UseIlluminanceGate');
+        $illuminanceVariableID = $this->ReadPropertyInteger('IlluminanceVariableID');
+
+        if ($useRadiationGate) {
+            if ($radiationVariableID <= 0 || !IPS_VariableExists($radiationVariableID) || !$this->IsNumericVariable($radiationVariableID)) {
+                return self::STATUS_VARIABLE_TYPE_INVALID;
+            }
+        }
+
+        if ($useIlluminanceGate) {
+            if ($illuminanceVariableID <= 0 || !IPS_VariableExists($illuminanceVariableID) || !$this->IsNumericVariable($illuminanceVariableID)) {
+                return self::STATUS_VARIABLE_TYPE_INVALID;
+            }
+        }
+
         if ($deltaTOn <= $deltaTOff) {
             return self::STATUS_PARAMETER_INVALID;
         }
@@ -691,49 +669,14 @@ class SolarHotWaterPumpControl extends IPSModule
             return self::STATUS_PARAMETER_INVALID;
         }
 
-        $useRadiationGate = $this->ReadPropertyBoolean('UseSolarRadiationGate');
-        $radiationVariableID = $this->ReadPropertyInteger('SolarRadiationVariableID');
-        if ($useRadiationGate) {
-            if ($radiationVariableID <= 0 || !IPS_VariableExists($radiationVariableID)) {
-                return self::STATUS_CONFIG_INCOMPLETE;
-            }
-            if (!$this->IsNumericVariable($radiationVariableID)) {
-                return self::STATUS_VARIABLE_TYPE_INVALID;
-            }
-
-            $radiationProbeThreshold = $this->ReadPropertyFloat('RadiationProbeThreshold');
-            $radiationMediumThreshold = $this->ReadPropertyFloat('RadiationMediumThreshold');
-            $radiationHighThreshold = $this->ReadPropertyFloat('RadiationHighThreshold');
-            if (
-                $radiationProbeThreshold < 0.0 ||
-                $radiationMediumThreshold <= $radiationProbeThreshold ||
-                $radiationHighThreshold <= $radiationMediumThreshold
-            ) {
-                return self::STATUS_PARAMETER_INVALID;
-            }
-
-            if (
-                $this->ReadPropertyInteger('RadiationBelowThresholdRecheckMinutes') < 1 ||
-                $this->ReadPropertyInteger('RadiationLowProbeIntervalMinutes') < 1 ||
-                $this->ReadPropertyInteger('RadiationMediumProbeIntervalMinutes') < 1 ||
-                $this->ReadPropertyInteger('RadiationHighProbeIntervalMinutes') < 1
-            ) {
-                return self::STATUS_PARAMETER_INVALID;
-            }
+        if ($this->ReadPropertyFloat('RadiationMinimumProbe') < 0.0 ||
+            $this->ReadPropertyFloat('RadiationMediumThreshold') <= $this->ReadPropertyFloat('RadiationMinimumProbe') ||
+            $this->ReadPropertyFloat('RadiationHighThreshold') <= $this->ReadPropertyFloat('RadiationMediumThreshold')) {
+            return self::STATUS_PARAMETER_INVALID;
         }
 
-        $useIlluminanceGate = $this->ReadPropertyBoolean('UseIlluminanceGate');
-        $illuminanceVariableID = $this->ReadPropertyInteger('IlluminanceVariableID');
-        if ($useIlluminanceGate) {
-            if ($illuminanceVariableID <= 0 || !IPS_VariableExists($illuminanceVariableID)) {
-                return self::STATUS_CONFIG_INCOMPLETE;
-            }
-            if (!$this->IsNumericVariable($illuminanceVariableID)) {
-                return self::STATUS_VARIABLE_TYPE_INVALID;
-            }
-            if ($this->ReadPropertyFloat('IlluminanceProbeThreshold') < 0.0) {
-                return self::STATUS_PARAMETER_INVALID;
-            }
+        if ($this->ReadPropertyFloat('IlluminanceMinimumProbe') < 0.0) {
+            return self::STATUS_PARAMETER_INVALID;
         }
 
         return self::STATUS_ACTIVE;
@@ -752,20 +695,6 @@ class SolarHotWaterPumpControl extends IPSModule
         return (int) ($variable['VariableType'] ?? -1) === 0;
     }
 
-    private function ReadTemperatureVariable(int $variableID): ?float
-    {
-        if ($variableID <= 0 || !IPS_VariableExists($variableID)) {
-            return null;
-        }
-
-        $value = GetValue($variableID);
-        if (!is_numeric($value)) {
-            return null;
-        }
-
-        return (float) $value;
-    }
-
     private function ReadNumericVariableValue(int $variableID): ?float
     {
         if ($variableID <= 0 || !IPS_VariableExists($variableID)) {
@@ -780,103 +709,129 @@ class SolarHotWaterPumpControl extends IPSModule
         return (float) $value;
     }
 
-    private function EvaluateAutomaticProbeGate(): array
+    private function EvaluateProbeGate(bool $manualBypass): array
     {
-        $standardProbeIntervalSeconds = max(60, $this->ReadPropertyInteger('ProbeIntervalMinutes') * 60);
-        $useRadiationGate = $this->ReadPropertyBoolean('UseSolarRadiationGate');
-        $useIlluminanceGate = $this->ReadPropertyBoolean('UseIlluminanceGate');
+        $defaultIntervalSeconds = max(60, $this->ReadPropertyInteger('ProbeIntervalMinutes') * 60);
 
-        $radiation = $useRadiationGate
-            ? $this->ReadNumericVariableValue($this->ReadPropertyInteger('SolarRadiationVariableID'))
-            : null;
-        $illuminance = $useIlluminanceGate
-            ? $this->ReadNumericVariableValue($this->ReadPropertyInteger('IlluminanceVariableID'))
-            : null;
+        if ($manualBypass) {
+            $message = 'Manual probe: weather gate bypassed once.';
+            $this->SetProbeGateStatusVariable($message);
+            return [
+                'allowed' => true,
+                'probeIntervalSeconds' => $defaultIntervalSeconds,
+                'nextCheckSeconds' => $defaultIntervalSeconds,
+                'message' => $message
+            ];
+        }
 
-        $allowed = true;
-        $statusParts = [];
-        $intervalSeconds = $standardProbeIntervalSeconds;
-        $recheckSeconds = max(60, $this->ReadPropertyInteger('RadiationBelowThresholdRecheckMinutes') * 60);
+        $radiationMessage = 'Radiation gate disabled.';
+        $probeIntervalSeconds = $defaultIntervalSeconds;
 
-        if ($useRadiationGate) {
-            $threshold = $this->ReadPropertyFloat('RadiationProbeThreshold');
+        if ($this->ReadPropertyBoolean('UseSolarRadiationGate')) {
+            $radiation = $this->ReadNumericVariableValue($this->ReadPropertyInteger('SolarRadiationVariableID'));
+            if ($radiation === null) {
+                $message = 'Automatic probe skipped: solar radiation value unavailable.';
+                return [
+                    'allowed' => false,
+                    'probeIntervalSeconds' => $defaultIntervalSeconds,
+                    'nextCheckSeconds' => max(60, $this->ReadPropertyInteger('RadiationLowRecheckMinutes') * 60),
+                    'message' => $message
+                ];
+            }
+
+            $this->SetLastSolarRadiationVariable($radiation);
+            $minimum = $this->ReadPropertyFloat('RadiationMinimumProbe');
             $medium = $this->ReadPropertyFloat('RadiationMediumThreshold');
             $high = $this->ReadPropertyFloat('RadiationHighThreshold');
 
-            if ($radiation === null) {
-                $allowed = false;
-                $statusParts[] = 'solar radiation value unavailable';
-            } elseif ($radiation < $threshold) {
-                $allowed = false;
-                $statusParts[] = sprintf('radiation %.1f W/m² below threshold %.1f W/m²', $radiation, $threshold);
-            } else {
-                if ($radiation >= $high) {
-                    $band = 'high';
-                    $intervalMinutes = $this->ReadPropertyInteger('RadiationHighProbeIntervalMinutes');
-                } elseif ($radiation >= $medium) {
-                    $band = 'medium';
-                    $intervalMinutes = $this->ReadPropertyInteger('RadiationMediumProbeIntervalMinutes');
-                } else {
-                    $band = 'low';
-                    $intervalMinutes = $this->ReadPropertyInteger('RadiationLowProbeIntervalMinutes');
-                }
-
-                $intervalSeconds = max(60, $intervalMinutes * 60);
-                $statusParts[] = sprintf(
-                    'radiation %.1f W/m² in %s band; automatic probe interval %d min',
+            if ($radiation < $minimum) {
+                $delayMinutes = max(1, $this->ReadPropertyInteger('RadiationLowRecheckMinutes'));
+                $message = sprintf(
+                    'Automatic probe skipped: radiation %.1f W/m² below threshold %.1f W/m². Next weather-gate check in %d min.',
                     $radiation,
-                    $band,
-                    $intervalMinutes
+                    $minimum,
+                    $delayMinutes
                 );
+                return [
+                    'allowed' => false,
+                    'probeIntervalSeconds' => $defaultIntervalSeconds,
+                    'nextCheckSeconds' => $delayMinutes * 60,
+                    'message' => $message
+                ];
             }
-        }
 
-        if ($useIlluminanceGate) {
-            $luxThreshold = $this->ReadPropertyFloat('IlluminanceProbeThreshold');
-            if ($illuminance === null) {
-                $allowed = false;
-                $statusParts[] = 'illuminance value unavailable';
-            } elseif ($illuminance < $luxThreshold) {
-                $allowed = false;
-                $statusParts[] = sprintf('illuminance %.0f lx below threshold %.0f lx', $illuminance, $luxThreshold);
+            if ($radiation >= $high) {
+                $probeIntervalSeconds = max(60, $this->ReadPropertyInteger('RadiationHighProbeIntervalMinutes') * 60);
+                $band = 'high';
+            } elseif ($radiation >= $medium) {
+                $probeIntervalSeconds = max(60, $this->ReadPropertyInteger('RadiationMediumProbeIntervalMinutes') * 60);
+                $band = 'medium';
             } else {
-                $statusParts[] = sprintf('illuminance %.0f lx >= threshold %.0f lx', $illuminance, $luxThreshold);
+                $probeIntervalSeconds = max(60, $this->ReadPropertyInteger('RadiationLowProbeIntervalMinutes') * 60);
+                $band = 'low';
             }
-        }
 
-        if (!$useRadiationGate && !$useIlluminanceGate) {
-            $status = sprintf('Weather probe gate disabled; standard automatic probe interval %d min.', (int) ($standardProbeIntervalSeconds / 60));
-        } elseif ($allowed) {
-            $status = 'Weather probe gate open: ' . implode('; ', $statusParts) . '.';
-        } else {
-            $status = sprintf(
-                'Automatic probe skipped: %s. Next weather-gate check in %d min.',
-                implode('; ', $statusParts),
-                (int) ($recheckSeconds / 60)
+            $radiationMessage = sprintf(
+                'Weather probe gate open: radiation %.1f W/m² in %s band; automatic probe interval %d min.',
+                $radiation,
+                $band,
+                (int) round($probeIntervalSeconds / 60)
             );
         }
 
+        if ($this->ReadPropertyBoolean('UseIlluminanceGate')) {
+            $illuminance = $this->ReadNumericVariableValue($this->ReadPropertyInteger('IlluminanceVariableID'));
+            if ($illuminance === null) {
+                $message = $radiationMessage . ' Automatic probe skipped: illuminance value unavailable.';
+                return [
+                    'allowed' => false,
+                    'probeIntervalSeconds' => $probeIntervalSeconds,
+                    'nextCheckSeconds' => max(60, $this->ReadPropertyInteger('RadiationLowRecheckMinutes') * 60),
+                    'message' => $message
+                ];
+            }
+
+            $this->SetLastIlluminanceVariable($illuminance);
+            $minimumLux = $this->ReadPropertyFloat('IlluminanceMinimumProbe');
+            if ($illuminance < $minimumLux) {
+                $delayMinutes = max(1, $this->ReadPropertyInteger('RadiationLowRecheckMinutes'));
+                $message = sprintf(
+                    '%s Automatic probe skipped: illuminance %.0f lx below threshold %.0f lx. Next weather-gate check in %d min.',
+                    $radiationMessage,
+                    $illuminance,
+                    $minimumLux,
+                    $delayMinutes
+                );
+                return [
+                    'allowed' => false,
+                    'probeIntervalSeconds' => $probeIntervalSeconds,
+                    'nextCheckSeconds' => $delayMinutes * 60,
+                    'message' => $message
+                ];
+            }
+
+            $radiationMessage .= sprintf(' Illuminance gate open: %.0f lx >= %.0f lx.', $illuminance, $minimumLux);
+        }
+
         return [
-            'allowed' => $allowed,
-            'intervalSeconds' => $intervalSeconds,
-            'recheckSeconds' => $recheckSeconds,
-            'status' => $status,
-            'radiation' => $radiation,
-            'illuminance' => $illuminance
+            'allowed' => true,
+            'probeIntervalSeconds' => $probeIntervalSeconds,
+            'nextCheckSeconds' => $probeIntervalSeconds,
+            'message' => $radiationMessage
         ];
     }
 
-    private function ApplyProbeGateSnapshot(array $gateDecision): void
+    private function GetProbeIntervalSecondsForCurrentWeather(): int
     {
-        $this->SetProbeGateStatusVariable((string) ($gateDecision['status'] ?? 'Probe gate status unavailable.'));
+        $gate = $this->EvaluateProbeGate(false);
+        $this->SetProbeGateStatusVariable((string) $gate['message']);
 
-        if (isset($gateDecision['radiation']) && is_numeric($gateDecision['radiation'])) {
-            $this->SetLastSolarRadiationVariable((float) $gateDecision['radiation']);
-        }
+        return max(60, (int) ($gate['probeIntervalSeconds'] ?? ($this->ReadPropertyInteger('ProbeIntervalMinutes') * 60)));
+    }
 
-        if (isset($gateDecision['illuminance']) && is_numeric($gateDecision['illuminance'])) {
-            $this->SetLastIlluminanceVariable((float) $gateDecision['illuminance']);
-        }
+    private function ReadTemperatureVariable(int $variableID): ?float
+    {
+        return $this->ReadNumericVariableValue($variableID);
     }
 
     private function CommandPump(bool $turnOn, string $reason): void
@@ -900,15 +855,15 @@ class SolarHotWaterPumpControl extends IPSModule
             $this->SetPumpRequestedVariable($turnOn);
             $this->DebugLog(
                 'Pump already in requested state ' . ($turnOn ? 'ON' : 'OFF') .
-                    '. Reason=' . $reason . '.'
+                '. Reason=' . $reason . '.'
             );
             return;
         }
 
         $this->DebugLog(
             'RequestAction pump command ' . ($turnOn ? 'ON' : 'OFF') .
-                ' using action value ' . ($actionValue ? 'TRUE' : 'FALSE') .
-                '. Reason=' . $reason . '.'
+            ' using action value ' . ($actionValue ? 'TRUE' : 'FALSE') .
+            '. Reason=' . $reason . '.'
         );
 
         RequestAction($pumpVariableID, $actionValue);
@@ -940,9 +895,10 @@ class SolarHotWaterPumpControl extends IPSModule
             'lastPumpOffAt' => 0,
             'pumpRequested' => false,
             'probeSamples' => [],
+            'activeProbeIntervalSeconds' => 0,
+            'manualProbeBypass' => false,
+            'lastProbeGateStatus' => '',
             'faultReason' => '',
-            'manualProbeRequested' => false,
-            'lastProbeGateStatus' => 'Probe gate not yet evaluated.',
             'lastDecision' => 'Controller created; waiting for configuration.'
         ];
     }
