@@ -2,7 +2,7 @@
 
 IP-Symcon module for controlling a solar thermal hot-water pump where the collector temperature sensor is installed in the basement and therefore only becomes representative after the pump has run for a short probe cycle.
 
-## Version 1.1.2
+## Version 1.1.3
 
 This version keeps the v1.1.1 persistence fix and improves the configuration form readability by shortening long headings and field captions that were truncated in the IP-Symcon UI. No control logic was changed.
 
@@ -40,3 +40,9 @@ This version keeps the v1.1.1 persistence fix and improves the configuration for
 ## Important safety note
 
 This module is a software controller. The solar thermal system itself must still have proper hydraulic and thermal safety devices, including expansion vessel, pressure relief, correct pump/valve design, and scalding protection where required.
+
+
+## v1.1.3
+
+- Fixed weather-gate form persistence by adding explicit onChange property writes to the weather-station trigger fields.
+- No control-logic changes.

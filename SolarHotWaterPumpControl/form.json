@@ -156,7 +156,8 @@
                 {
                     "type": "CheckBox",
                     "name": "UseSolarRadiationGate",
-                    "caption": "Use radiation gate"
+                    "caption": "Use radiation gate",
+                    "onChange": "IPS_SetProperty($id, 'UseSolarRadiationGate', $UseSolarRadiationGate);"
                 },
                 {
                     "type": "SelectVariable",
@@ -165,7 +166,8 @@
                     "validVariableTypes": [
                         1,
                         2
-                    ]
+                    ],
+                    "onChange": "IPS_SetProperty($id, 'SolarRadiationVariableID', $SolarRadiationVariableID);"
                 },
                 {
                     "type": "RowLayout",
@@ -177,7 +179,8 @@
                             "digits": 1,
                             "minimum": 0.0,
                             "maximum": 1500.0,
-                            "width": "45%"
+                            "width": "45%",
+                            "onChange": "IPS_SetProperty($id, 'RadiationMinimumProbe', $RadiationMinimumProbe);"
                         },
                         {
                             "type": "NumberSpinner",
@@ -185,7 +188,8 @@
                             "caption": "Low recheck (min)",
                             "minimum": 1,
                             "maximum": 180,
-                            "width": "45%"
+                            "width": "45%",
+                            "onChange": "IPS_SetProperty($id, 'RadiationLowRecheckMinutes', $RadiationLowRecheckMinutes);"
                         }
                     ]
                 },
@@ -199,7 +203,8 @@
                             "digits": 1,
                             "minimum": 0.0,
                             "maximum": 1500.0,
-                            "width": "45%"
+                            "width": "45%",
+                            "onChange": "IPS_SetProperty($id, 'RadiationMediumThreshold', $RadiationMediumThreshold);"
                         },
                         {
                             "type": "NumberSpinner",
@@ -208,7 +213,8 @@
                             "digits": 1,
                             "minimum": 0.0,
                             "maximum": 1500.0,
-                            "width": "45%"
+                            "width": "45%",
+                            "onChange": "IPS_SetProperty($id, 'RadiationHighThreshold', $RadiationHighThreshold);"
                         }
                     ]
                 },
@@ -221,7 +227,8 @@
                             "caption": "Low interval (min)",
                             "minimum": 1,
                             "maximum": 240,
-                            "width": "31%"
+                            "width": "31%",
+                            "onChange": "IPS_SetProperty($id, 'RadiationLowProbeIntervalMinutes', $RadiationLowProbeIntervalMinutes);"
                         },
                         {
                             "type": "NumberSpinner",
@@ -229,7 +236,8 @@
                             "caption": "Medium interval (min)",
                             "minimum": 1,
                             "maximum": 240,
-                            "width": "31%"
+                            "width": "31%",
+                            "onChange": "IPS_SetProperty($id, 'RadiationMediumProbeIntervalMinutes', $RadiationMediumProbeIntervalMinutes);"
                         },
                         {
                             "type": "NumberSpinner",
@@ -237,14 +245,16 @@
                             "caption": "High interval (min)",
                             "minimum": 1,
                             "maximum": 240,
-                            "width": "31%"
+                            "width": "31%",
+                            "onChange": "IPS_SetProperty($id, 'RadiationHighProbeIntervalMinutes', $RadiationHighProbeIntervalMinutes);"
                         }
                     ]
                 },
                 {
                     "type": "CheckBox",
                     "name": "UseIlluminanceGate",
-                    "caption": "Use lux gate"
+                    "caption": "Use lux gate",
+                    "onChange": "IPS_SetProperty($id, 'UseIlluminanceGate', $UseIlluminanceGate);"
                 },
                 {
                     "type": "SelectVariable",
@@ -253,7 +263,8 @@
                     "validVariableTypes": [
                         1,
                         2
-                    ]
+                    ],
+                    "onChange": "IPS_SetProperty($id, 'IlluminanceVariableID', $IlluminanceVariableID);"
                 },
                 {
                     "type": "NumberSpinner",
@@ -261,7 +272,8 @@
                     "caption": "Min lux",
                     "digits": 0,
                     "minimum": 0.0,
-                    "maximum": 200000.0
+                    "maximum": 200000.0,
+                    "onChange": "IPS_SetProperty($id, 'IlluminanceMinimumProbe', $IlluminanceMinimumProbe);"
                 }
             ]
         },
